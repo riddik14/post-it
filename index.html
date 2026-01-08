@@ -1,0 +1,214 @@
+1 release2026.1.0
+<!DOCTYPE html>
+<html lang="it">
+<head>
+<meta charset="utf-8" />
+<title>Post-it WebAPP</title>
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<style>
+:root{--muted:#cbd5e1;--bg:#071020}
+body { background:linear-gradient(180deg,#071020 0%, #0b1220 100%); color:var(--muted); font-family:Inter, Arial, sans-serif; margin:0; height:100vh; overflow:hidden; }
+header{height:56px;display:flex;align-items:center;padding:8px 12px;background:rgba(255,255,255,0.02);gap:12px}
+header .title{font-weight:700;color:#fff}
+#board { position:relative; height:calc(100vh - 84px); }
+.postit { position:absolute; min-width:160px; min-height:120px; padding:10px; border-radius:8px; box-shadow:2px 8px 20px rgba(0,0,0,0.6); cursor:move; box-sizing:border-box; }
+.yellow{background:#fff89a;color:#111} .green{background:#c7f5b1;color:#111} .pink{background:#ffc4d1;color:#111} .blue{background:#cde7ff;color:#111} .white{background:#ffffff;color:#111}
+.note-top { position:relative; height:20px; }
+.note-btn{ position:absolute; right:4px; top:0; background:transparent;border:0; cursor:pointer; font-size:14px }
+.palette{ position:absolute; right:28px; top:0; display:flex; gap:6px; }
+.color-dot{ width:18px; height:18px; border-radius:4px; border:1px solid rgba(0,0,0,0.1); cursor:pointer; }
+.meta { font-size:11px; color:#68788f; margin-top:8px; }
+#toolbar{margin-left:auto;display:flex;gap:8px;align-items:center}
+button{padding:8px 10px;border-radius:8px;border:0;background:rgba(255,255,255,0.04);color:var(--muted);cursor:pointer}
+.trash-panel { position:fixed; right:16px; bottom:56px; width:360px; max-height:60vh; background:rgba(8,12,20,0.96); border-radius:10px; padding:12px; display:none; z-index:2000; overflow:auto; box-shadow:0 10px 30px rgba(0,0,0,0.6); }
+.trash-item{padding:8px;margin-bottom:8px;background:rgba(255,255,255,0.02);border-radius:6px;display:flex;justify-content:space-between;align-items:center}
+footer{height:28px;display:flex;align-items:center;justify-content:center;font-size:13px;color:#98a3b8;position:fixed;bottom:0;left:0;right:0;background:transparent}
+</style>
+</head>
+<body>
+<header>
+<div class="title">Post-it WebAPP</div>
+<div id="toolbar">
+<button id="newNote">+ Nuovo</button>
+<button id="openTrash">🗑️ Cestino <span id="trashCount" style="margin-left:6px;background:rgba(255,255,255,0.03);padding:4px 8px;border-radius:999px;">0</span></button>
+<button id="clearAll">Elimina tutti</button>
+<button id="exportNotes">📤 Esporta</button>
+<button id="importNotes">📥 Importa</button>
+<input type="file" id="importFile" style="display:none" accept=".json">
+</div>
+</header>
+
+<div id="board" tabindex="0"></div>
+
+<div class="trash-panel" id="trashPanel" aria-hidden="true">
+<h4 style="margin:0 0 8px 0;color:#fff">Cestino</h4>
+<div id="trashList"></div>
+<div style="display:flex;gap:8px;justify-content:flex-end;margin-top:8px;">
+<button id="emptyTrash">Svuota Cestino</button>
+<button id="closeTrash">Chiudi</button>
+</div>
+</div>
+
+
+<footer>
+  <a href="https://github.com/riddik14" target="_blank" style="color:#98a3b8; text-decoration:none; cursor:pointer;">
+    sito creato Domenico CECCARELLI   Post-it WebAPP v.2025.10.01
+  </a>
+</footer>
+
+
+<script>
+(async function(){
+const colors = ['yellow','green','pink','blue','white'];
+const board = document.getElementById('board');
+const trashPanel = document.getElementById('trashPanel');
+const trashList = document.getElementById('trashList');
+const trashCountBadge = document.getElementById('trashCount');
+
+async function api(action,data){
+const res = await fetch('api.php',{
+method:'POST',
+headers:{'Content-Type':'application/json'},
+body: JSON.stringify({action,data})
+});
+return res.json();
+}
+
+let notes = [];
+let dirty = new Set();
+
+async function loadAll(){
+notes = await api('list').catch(()=>[]);
+const tc = await api('trashCount').catch(()=>({count:0}));
+trashCountBadge.textContent = tc.count || 0;
+render();
+}
+
+function makeNoteElement(n){
+const el = document.createElement('div'); el.className='postit '+(n.color||'yellow');
+el.style.left=(n.x||60)+'px'; el.style.top=(n.y||60)+'px';
+el.dataset.id = n.id;
+
+const top = document.createElement('div'); top.className='note-top';
+
+const trashBtn = document.createElement('button'); trashBtn.className='note-btn'; trashBtn.textContent='🗑️';
+trashBtn.addEventListener('click', async (ev)=>{
+ev.stopPropagation();
+if(!confirm('Spostare questa nota nel cestino?')) return;
+await api('trash', n);
+notes = notes.filter(x=>x.id!==n.id);
+const newCount = (parseInt(trashCountBadge.textContent)||0)+1; trashCountBadge.textContent = newCount;
+render();
+});
+top.appendChild(trashBtn);
+
+const palette = document.createElement('div'); palette.className='palette';
+palette.style.display='none';
+colors.forEach(c=>{
+const dot = document.createElement('div'); dot.className='color-dot'; dot.title=c;
+dot.style.background = ({yellow:'#fff89a',green:'#c7f5b1',pink:'#ffc4d1',blue:'#cde7ff',white:'#ffffff'})[c];
+dot.addEventListener('click', async (ev)=>{
+ev.stopPropagation();
+n.color = c;
+await api('update', n);
+el.className = 'postit ' + c;
+palette.style.display='none';
+});
+palette.appendChild(dot);
+});
+top.appendChild(palette);
+
+const palBtn = document.createElement('button'); palBtn.className='note-btn'; palBtn.style.right='40px'; palBtn.textContent='🎨';
+palBtn.addEventListener('click', (ev)=>{ ev.stopPropagation(); palette.style.display = palette.style.display==='flex' || palette.style.display==='block'? 'none':'flex'; });
+top.appendChild(palBtn);
+el.appendChild(top);
+
+const content = document.createElement('div'); content.contentEditable=true; content.style.marginTop='18px';
+content.innerHTML = n.content || '';
+content.addEventListener('input', ()=>{ n.content = content.innerHTML; dirty.add(n.id); n.last_modified = Math.floor(Date.now()/1000); });
+el.appendChild(content);
+
+const meta = document.createElement('div'); meta.className='meta';
+function updateMeta(){ meta.textContent = n.last_modified? ('Ultima modifica: '+ new Date(n.last_modified*1000).toLocaleString()) : ''; }
+updateMeta();
+el.appendChild(meta);
+
+el.addEventListener('pointerdown', (e)=>{
+if(e.target === content) return;
+const startX = e.clientX, startY = e.clientY;
+const startLeft = parseInt(el.style.left)||0, startTop = parseInt(el.style.top)||0;
+function move(ev){ el.style.left = (startLeft + (ev.clientX - startX)) + 'px'; el.style.top = (startTop + (ev.clientY - startY)) + 'px'; }
+function up(ev){ document.removeEventListener('pointermove', move); document.removeEventListener('pointerup', up); n.x = parseInt(el.style.left)||0; n.y = parseInt(el.style.top)||0; dirty.add(n.id); api('update', n).catch(e=>console.error(e)); }
+document.addEventListener('pointermove', move);
+document.addEventListener('pointerup', up);
+});
+
+el.updateMeta = updateMeta;
+return el;
+}
+
+function render(){ board.innerHTML=''; for(const n of notes){ board.appendChild(makeNoteElement(n)); } }
+
+setInterval(async ()=>{
+if(dirty.size===0) return;
+const toSave = notes.filter(n => dirty.has(n.id));
+for(const n of toSave){ n.last_modified = Math.floor(Date.now()/1000); await api('update', n).catch(e=>console.error(e)); dirty.delete(n.id); const el = document.querySelector('[data-id="'+n.id+'"]'); if(el && el.updateMeta) el.updateMeta(); }
+}, 5000);
+
+async function openTrash(){
+trashPanel.style.display='block'; trashPanel.setAttribute('aria-hidden','false');
+const list = await api('list_trash').catch(()=>[]);
+trashList.innerHTML='';
+if(!list.length){ trashList.innerHTML='<div style="color:#6b7280">Il cestino è vuoto</div>'; return; }
+list.forEach(t=>{
+const item = document.createElement('div'); item.className='trash-item';
+const txt = document.createElement('div'); txt.style.flex='1'; txt.style.color='#dfe8ff'; txt.innerText = (t.content || '').replace(/<[^>]+>/g,'').slice(0,160);
+const actions = document.createElement('div');
+const restore = document.createElement('button'); restore.textContent='↩️ Ripristina'; restore.addEventListener('click', async ()=>{ await api('restore', t); loadAll(); });
+const del = document.createElement('button'); del.textContent='Elimina definitivamente'; del.addEventListener('click', async ()=>{ if(confirm('Eliminare definitivamente?')){ await api('delete_permanent', t); openTrash(); loadAll(); } });
+actions.appendChild(restore); actions.appendChild(del);
+item.appendChild(txt); item.appendChild(actions);
+trashList.appendChild(item);
+});
+}
+function closeTrash(){ trashPanel.style.display='none'; trashPanel.setAttribute('aria-hidden','true'); }
+
+document.getElementById('openTrash').addEventListener('click', ()=>{ if(trashPanel.style.display==='block') closeTrash(); else openTrash(); });
+document.getElementById('closeTrash').addEventListener('click', closeTrash);
+document.getElementById('emptyTrash').addEventListener('click', async ()=>{ if(!confirm('Svuotare il cestino?')) return; await api('empty_trash'); loadAll(); });
+
+document.getElementById('newNote').addEventListener('click', async ()=>{
+const note = { color: colors[Math.floor(Math.random()*colors.length)], content: 'Nuova nota', x: 60+Math.random()*300, y: 60+Math.random()*200, last_modified: Math.floor(Date.now()/1000) };
+const created = await api('create', note).catch(()=>null);
+if(created && created.id){ notes.push(created); render(); }
+});
+
+document.getElementById('clearAll').addEventListener('click', async ()=>{ if(!confirm('Eliminare tutte le note per questo IP?')) return; await api('clear'); notes=[]; render(); });
+
+// esporta/importa
+const importFileInput = document.getElementById('importFile');
+document.getElementById('exportNotes').addEventListener('click', async ()=>{
+    const notes = await api('export');
+    const blob = new Blob([JSON.stringify(notes, null, 2)], {type:'application/json'});
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = 'postit_export.json';
+    a.click();
+    URL.revokeObjectURL(url);
+});
+document.getElementById('importNotes').addEventListener('click', ()=> importFileInput.click());
+importFileInput.addEventListener('change', async (e)=>{
+    const file = e.target.files[0]; if(!file) return;
+    const text = await file.text();
+    let data; try{ data = JSON.parse(text); }catch(e){ alert('File non valido'); return; }
+    const res = await api('import', data);
+    alert('Importate '+(res.imported||0)+' note');
+    loadAll();
+});
+
+loadAll();
+})();
+</script>
+</body>
+</html>
